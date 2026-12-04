@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from threading import Lock
 from typing import Any
 
 import requests
@@ -14,23 +15,25 @@ from data.seed_data import seed_database
 
 DEFAULT_API_URL = os.getenv("RESOLVER_API_URL", "http://127.0.0.1:8000")
 
+_embedded_lock = Lock()
 _embedded_initialized = False
 _embedded_client: TestClient | None = None
 
 
 def _get_embedded_client() -> TestClient:
     global _embedded_initialized, _embedded_client
-    if not _embedded_initialized:
-        init_db()
-        db = SessionLocal()
-        try:
-            seed_database(db, force=False)
-        finally:
-            db.close()
-        _embedded_client = TestClient(fastapi_app)
-        _embedded_initialized = True
-    assert _embedded_client is not None
-    return _embedded_client
+    with _embedded_lock:
+        if not _embedded_initialized:
+            init_db()
+            db = SessionLocal()
+            try:
+                seed_database(db, force=False)
+            finally:
+                db.close()
+            _embedded_client = TestClient(fastapi_app)
+            _embedded_initialized = True
+        assert _embedded_client is not None
+        return _embedded_client
 
 
 class ApiError(RuntimeError):
@@ -42,17 +45,37 @@ class ResolverApiClient:
 
     def __init__(self, base_url: str = DEFAULT_API_URL):
         self.base_url = base_url.rstrip("/")
-        self.mode = "Live FastAPI HTTP"
+        self.mode = "Backend not selected"
+        self._transport: str | None = None
+        self._session = requests.Session()
+
+    def _select_transport(self) -> None:
+        if self._transport is not None:
+            return
+        # Probe with a read-only request, never a procurement or approval action.
+        try:
+            self._session.get(f"{self.base_url}/openapi.json", timeout=(1, 2))
+        except (requests.ConnectionError, requests.ConnectTimeout):
+            if self.base_url != "http://127.0.0.1:8000":
+                raise ApiError("Configured FastAPI server is unavailable.")
+            self._transport = "embedded"
+            self.mode = "Embedded FastAPI (Local SQLite)"
+        except requests.RequestException as exc:
+            raise ApiError(f"Backend connection check failed: {exc}") from exc
+        else:
+            self._transport = "http"
+            self.mode = "Live FastAPI HTTP"
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
-        url = f"{self.base_url}{path}"
-        try:
-            resp = requests.request(method, url, timeout=5, **kwargs)
-            self.mode = "Live FastAPI HTTP"
-        except requests.RequestException:
-            self.mode = "Embedded FastAPI (Local SQLite)"
-            client = _get_embedded_client()
-            resp = client.request(method, path, **kwargs)
+        self._select_transport()
+        if self._transport == "embedded":
+            resp = _get_embedded_client().request(method, path, **kwargs)
+        else:
+            try:
+                resp = self._session.request(method, f"{self.base_url}{path}", timeout=5, **kwargs)
+            except requests.RequestException as exc:
+                # Never replay a potentially committed write against another backend.
+                raise ApiError(f"Backend request failed; refresh state before retrying: {exc}") from exc
 
         if resp.status_code >= 400:
             try:

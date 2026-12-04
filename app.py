@@ -40,28 +40,28 @@ if st.session_state.get("nav_page") not in PAGES:
 if "selected_order_id" not in st.session_state:
     st.session_state["selected_order_id"] = "RO-1042"
 
-client = ResolverApiClient()
+if "resolver_api_client" not in st.session_state:
+    st.session_state["resolver_api_client"] = ResolverApiClient()
+client = st.session_state["resolver_api_client"]
+
+
+def navigate(name: str, order_id: str | None = None) -> None:
+    st.session_state["nav_page"] = name
+    if order_id is not None:
+        st.session_state["selected_order_id"] = order_id
 
 with st.sidebar:
     st.markdown("""<div class="brand"><span class="brand-mark">⚙</span><div><strong>ServiceParts AI</strong><small>SHORTAGE RESOLVER</small></div></div><div class="brand-team">CODECATALYSTS · TEK-QUBIT 2026</div>""", unsafe_allow_html=True)
     st.caption("WORKSPACE")
     icons = ["▦", "↗", "▤", "✦", "▣", "✓", "◷", "↶"]
     for icon, name in zip(icons, PAGES):
-        if st.button(f"{icon}  {name}", key=f"nav_{name}", type="primary" if name == st.session_state["nav_page"] else "secondary", use_container_width=True):
-            st.session_state["nav_page"] = name
-            st.rerun()
+        st.button(f"{icon}  {name}", key=f"nav_{name}", type="primary" if name == st.session_state["nav_page"] else "secondary", use_container_width=True, on_click=navigate, args=(name,))
 
     st.markdown("---")
     st.markdown("**Quick Demo Shortcuts**")
-    if st.button("Load RO-1042 Demo Scenario", use_container_width=True):
-        st.session_state["selected_order_id"] = "RO-1042"
-        st.session_state["nav_page"] = "Agent Workspace"
-        st.rerun()
+    st.button("Load RO-1042 Demo Scenario", use_container_width=True, on_click=navigate, args=("Agent Workspace", "RO-1042"))
 
-    if st.button("Load RO-1055 Escalation Demo", use_container_width=True):
-        st.session_state["selected_order_id"] = "RO-1055"
-        st.session_state["nav_page"] = "Agent Workspace"
-        st.rerun()
+    st.button("Load RO-1055 Escalation Demo", use_container_width=True, on_click=navigate, args=("Agent Workspace", "RO-1055"))
 
     st.markdown("---")
     with st.expander("Reset Demo Data", expanded=False):
